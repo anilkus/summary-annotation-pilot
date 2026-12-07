@@ -385,7 +385,7 @@ function renderRubric() {
     root.appendChild(box);
   });
   // criteria bar: which of the 5 are done, click to jump
-  const bar = $("critBar"); bar.innerHTML = `<span class="lead">${RUBRIC.length} criteria:</span>`;
+  const bar = $("critBar"); bar.innerHTML = `<span class="lead">${RUBRIC.length} criteria + overall:</span>`;
   RUBRIC.forEach((c, ci) => {
     const done = critDone(c, e.answers[c.id] || {});
     const chip = document.createElement("button");
