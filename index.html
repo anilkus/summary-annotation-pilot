@@ -92,6 +92,16 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .yn.inverse button.on-no { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
 textarea { width: 100%; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 6px 8px; resize: vertical; min-height: 34px; font-size: 13px; }
 .hint { font-size: 12px; color: var(--muted); }
+.overall { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--crit-bg); margin-top: 12px; scroll-margin-top: 48px; }
+.overall h3 { margin: 0 0 2px; font-size: 14px; }
+.overall .def { color: var(--muted); font-size: 12.5px; margin: 0 0 8px; }
+.overall.locked { opacity: .55; }
+.scale { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.scale button { border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 6px 8px; cursor: pointer; text-align: left; font-size: 12px; line-height: 1.35; }
+.scale button b { display: block; font-size: 15px; margin-bottom: 2px; }
+.scale button.on { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.scale button:disabled { cursor: not-allowed; }
+@media (max-width: 900px) { .scale { grid-template-columns: 1fr; } }
 .foot { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 .foot textarea { flex: 1; min-width: 240px; }
 
@@ -151,6 +161,7 @@ textarea { width: 100%; border: 1px solid var(--line); background: var(--bg); bo
     <section class="rubric">
       <div class="crit-bar" id="critBar"></div>
       <div class="crit-grid" id="rubric"></div>
+      <div class="overall" id="crit-overall"></div>
       <div class="foot">
         <textarea id="otherNotes" placeholder="Other problems or comments (e.g. wrong language, several paragraphs, copied text)…"></textarea>
         <button class="btn" id="btnPrev">← Previous</button>
@@ -168,6 +179,7 @@ textarea { width: 100%; border: 1px solid var(--line); background: var(--bg); bo
       <li>The texts are shown in random order and you are not told who or what wrote them.</li>
       <li>Your answers are saved in this browser as you go. Use <b>Export JSON</b> at any time to save a file, and send the final file back when you are done.</li>
       <li>Each text has <b>5 criteria</b>. The bar above the questions shows which ones are still open; scroll down in the question area to see all of them.</li>
+      <li>After the 5 criteria, give one <b>overall quality</b> score from 1 to 5. It opens once all criteria are answered.</li>
       <li>Use <b>Find in paper</b> to check names, numbers and claims quickly.</li>
     </ul>
     <p>Please enter your name or initials:</p>
@@ -219,6 +231,21 @@ function anyYes(a, crit) {
   return null;
 }
 const TOTAL_Q = RUBRIC.reduce((n, c) => n + c.qs.length, 0);
+
+// Overall quality, asked last, after all 5 criteria. Separate from the checklist so the rubric itself is unchanged.
+const OVERALL_VERSION = "overall-1to5-2026-12";
+const OVERALL = {
+  name: "Overall quality",
+  question: "If someone read this summary instead of the paper, how accurate and sufficient would their picture of the paper be?",
+  levels: [
+    { v: 1, text: "Unintelligible or barely related to the paper" },
+    { v: 2, text: "Contains wrong information or misses a large part of the paper; could mislead" },
+    { v: 3, text: "An important idea missing or clear flaws, but no serious factual error" },
+    { v: 4, text: "A minor gap or flaw, but no factual error" },
+    { v: 5, text: "Main ideas complete, no errors, nothing unnecessary; could replace the paper" },
+  ],
+};
+const TOTAL = TOTAL_Q + 1;   // all checklist questions + the overall score
 
 // ---------- state ----------
 const BASE_KEY = "summary-annotation-" + RUBRIC_VERSION;   // built-in set keeps this key
@@ -278,17 +305,17 @@ const wc = t => t.trim().split(/\s+/).filter(Boolean).length;
 const $ = id => document.getElementById(id);
 function answeredCount(id) {
   const e = state.ann[id]; if (!e) return 0;
-  return RUBRIC.reduce((n, c) => n + c.qs.filter(q => (e.answers[c.id] || {})[q.id]).length, 0);
+  return RUBRIC.reduce((n, c) => n + c.qs.filter(q => (e.answers[c.id] || {})[q.id]).length, 0) + (e.overall ? 1 : 0);
 }
 function renderNav() {
   const nav = $("nav"); nav.innerHTML = "";
   let done = 0;
   DATA.items.forEach((it, i) => {
     const n = answeredCount(it.item_id);
-    if (n === TOTAL_Q) done++;
+    if (n === TOTAL) done++;
     const b = document.createElement("button");
     b.className = i === state.current ? "active" : "";
-    b.innerHTML = `<span class="dot ${n === TOTAL_Q ? "done" : n ? "partial" : ""}"></span>${it.item_id}<small>${n}/${TOTAL_Q}</small>`;
+    b.innerHTML = `<span class="dot ${n === TOTAL ? "done" : n ? "partial" : ""}"></span>${it.item_id}<small>${n}/${TOTAL}</small>`;
     b.onclick = () => go(i);
     nav.appendChild(b);
   });
@@ -367,11 +394,36 @@ function renderRubric() {
     chip.onclick = () => document.getElementById("crit-" + c.id).scrollIntoView({ behavior: "smooth", block: "start" });
     bar.appendChild(chip);
   });
+  const allDone = RUBRIC.every(c => critDone(c, e.answers[c.id] || {}));
+  const ochip = document.createElement("button");
+  ochip.className = "chip " + (e.overall ? "done" : "open");
+  ochip.textContent = `${e.overall ? "✓" : "○"} ${OVERALL.name}`;
+  ochip.onclick = () => $("crit-overall").scrollIntoView({ behavior: "smooth", block: "start" });
+  bar.appendChild(ochip);
+  renderOverall(e, allDone);
   save();
+}
+function renderOverall(e, allDone) {
+  const box = $("crit-overall");
+  box.className = "overall" + (allDone ? "" : " locked");
+  box.innerHTML = `<h3>${RUBRIC.length + 1}. ${OVERALL.name}${e.overall ? ` <span class="hint">· ${e.overall}/5</span>` : ""}</h3>
+    <p class="def">${OVERALL.question}${allDone ? "" : " <b>Answer the 5 criteria above first.</b>"}</p>`;
+  const scale = document.createElement("div"); scale.className = "scale";
+  OVERALL.levels.forEach(l => {
+    const b = document.createElement("button");
+    b.innerHTML = `<b>${l.v}</b>${l.text}`;
+    b.disabled = !allDone;
+    if (e.overall === l.v) b.className = "on";
+    b.onclick = () => { e.overall = e.overall === l.v ? undefined : l.v; save(); renderRubric(); renderNav(); };
+    scale.appendChild(b);
+  });
+  box.appendChild(scale);
 }
 function openCriteria() {
   const e = entry(DATA.items[state.current].item_id);
-  return RUBRIC.map((c, ci) => ({ c, ci })).filter(x => !critDone(x.c, e.answers[x.c.id] || {}));
+  const open = RUBRIC.map((c, ci) => ({ c, ci })).filter(x => !critDone(x.c, e.answers[x.c.id] || {}));
+  if (!e.overall) open.push({ c: { id: "overall", name: OVERALL.name }, ci: RUBRIC.length });
+  return open;
 }
 function go(i) {
   if (i < 0 || i >= DATA.items.length) return;
@@ -390,13 +442,13 @@ setInterval(() => {
 let toastTimer; function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), Math.max(2200, msg.length * 45)); }
 function exportJson() {
   const out = {
-    annotator: state.annotator, rubric_version: RUBRIC_VERSION, exported_at: new Date().toISOString(),
+    annotator: state.annotator, rubric_version: RUBRIC_VERSION, overall_version: OVERALL_VERSION, exported_at: new Date().toISOString(),
     dataset: DATASET_ID, dataset_name: DATA.name || null, n_items: DATA.items.length,
     annotations: DATA.items.map(it => {
       const e = state.ann[it.item_id] || { answers: {}, notes: {}, other: "", seconds: 0 };
       const labels = {}; RUBRIC.forEach(c => labels[c.id] = c.rule(e.answers[c.id] || {}, c));
-      return { item_id: it.item_id, paper_no: it.paper_no, answers: e.answers, labels,
-               notes: e.notes, other: e.other, seconds: e.seconds, complete: answeredCount(it.item_id) === TOTAL_Q };
+      return { item_id: it.item_id, paper_no: it.paper_no, answers: e.answers, labels, overall: e.overall || null,
+               notes: e.notes, other: e.other, seconds: e.seconds, complete: answeredCount(it.item_id) === TOTAL };
     }),
   };
   const blob = new Blob([JSON.stringify(out, null, 1)], { type: "application/json" });
@@ -416,7 +468,7 @@ function importJson(file) {
         if (!confirm("This annotation file was made for a different data set (" + d.dataset + "). Import anyway?")) return;
       }
       if (d.annotator) state.annotator = d.annotator;
-      (d.annotations || []).forEach(x => { state.ann[x.item_id] = { answers: x.answers || {}, notes: x.notes || {}, other: x.other || "", seconds: x.seconds || 0 }; });
+      (d.annotations || []).forEach(x => { state.ann[x.item_id] = { answers: x.answers || {}, notes: x.notes || {}, other: x.other || "", seconds: x.seconds || 0, overall: x.overall || undefined }; });
       save(); renderNav(); renderItem(); toast("Imported " + (d.annotations || []).length + " items");
     } catch (e) { toast("Could not read that file"); }
   };
